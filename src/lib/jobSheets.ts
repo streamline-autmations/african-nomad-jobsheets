@@ -1,6 +1,6 @@
 import { supabase, supabaseConfigured } from "./supabase";
 import { calculateJobSheetFinancials, round2, withLineTotal } from "./feeCalculations";
-import { emptySheetRow, linesToSheetRows, rowIsBlank, sheetRowsToLines, type SheetRow } from "./jobSheetRows";
+import { attachmentFileName, emptySheetRow, linesToSheetRows, rowIsBlank, sheetRowsToLines, type SheetRow } from "./jobSheetRows";
 import type {
   CommonExpense,
   Company,
@@ -654,10 +654,7 @@ export async function deleteLineItemPhoto(storagePath: string): Promise<void> {
 // dropped from the file name so copies of copies don't stack them up.
 async function copyLineItemPhoto(rowId: string, storagePath: string): Promise<string> {
   const client = requireSupabase();
-  const fileName = (storagePath.split("/").pop() ?? "photo").replace(
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-/i,
-    "",
-  );
+  const fileName = attachmentFileName(storagePath);
   const newPath = `${LINE_PHOTO_PREFIX}/${rowId}/${crypto.randomUUID()}-${fileName}`;
   const { error } = await client.storage.from(JOB_SHEET_FILES_BUCKET).copy(storagePath, newPath);
   if (error) throw error;

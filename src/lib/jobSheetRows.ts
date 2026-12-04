@@ -37,6 +37,21 @@ export interface SheetRow {
   photoPaths: string[];
 }
 
+// A row's attachments are photos *or* documents (supplier quotes, spec
+// sheets). Only the path is stored, so the extension decides which is which.
+export function isImageAttachment(storagePath: string): boolean {
+  return /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(storagePath);
+}
+
+// The name the file was uploaded with, minus the random uuid prefix storage
+// paths carry to keep same-named uploads apart.
+export function attachmentFileName(storagePath: string): string {
+  return (storagePath.split("/").pop() ?? "file").replace(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-/i,
+    "",
+  );
+}
+
 export function emptySheetRow(): SheetRow {
   return {
     id: crypto.randomUUID(),

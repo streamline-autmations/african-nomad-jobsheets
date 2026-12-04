@@ -2,13 +2,16 @@ import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { exclVat, inclVat, round2 } from "../lib/feeCalculations";
 import { clientUnitCostForMarkup, markupPctFromTotals } from "../lib/markup";
 import {
+  attachmentFileName,
   emptySheetRow,
+  isImageAttachment,
   rowHasClient,
   rowHasSupplier,
   supplierCostByClientRow,
   type SheetRow,
 } from "../lib/jobSheetRows";
-import { deleteLineItemPhoto, uploadLineItemPhoto } from "../lib/jobSheets";
+import { deleteLineItemPhoto, getLineItemPhotoUrl, uploadLineItemPhoto } from "../lib/jobSheets";
+import { AttachmentChip } from "./AttachmentChip";
 import { useLineItemPhotoUrls } from "../lib/useLineItemPhotoUrls";
 import { errorMessage } from "../lib/errors";
 import type { JobSheetFinancials } from "../types";
@@ -345,7 +348,10 @@ function DescriptionCell({
 
 interface RowPhotoStripProps {
   row: SheetRow;
-  onChange: (paths: string[]) => void;
+  /** Appends to the row as it is *now* — uploads take a while, and the rest
+   * of the grid may have been edited meanwhile. */
+  onAdd: (paths: string[]) => void;
+  onRemove: (path: string) => void;
   preservePhotoFiles: boolean;
 }
 
@@ -355,8 +361,8 @@ interface RowPhotoStripProps {
  * never carry a photo, and the grid stays a spreadsheet rather than growing
  * a permanent image slot on every line.
  */
-function RowPhotoStrip({ row, onChange, preservePhotoFiles }: RowPhotoStripProps) {
-  const urls = useLineItemPhotoUrls(row.photoPaths);
+function RowPhotoStrip({ row, onAdd, onRemove, preservePhotoFiles }: RowPhotoStripProps) {
+  const urls = useLineItemPhotoUrls(row.photoPaths.filter(isImageAttachment));
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -364,21 +370,20 @@ function RowPhotoStrip({ row, onChange, preservePhotoFiles }: RowPhotoStripProps
     if (!fileList || fileList.length === 0) return;
     setUploading(true);
     setError(null);
-    try {
-      const uploaded = await Promise.all(
-        Array.from(fileList).map((file) => uploadLineItemPhoto(row.id, file)),
-      );
-      onChange([...row.photoPaths, ...uploaded]);
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setUploading(false);
-    }
+    const results = await Promise.allSettled(
+      Array.from(fileList).map((file) => uploadLineItemPhoto(row.id, file)),
+    );
+    // Keep whatever did upload even if another file in the batch failed.
+    const uploaded = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+    const failure = results.find((r) => r.status === "rejected");
+    if (uploaded.length > 0) onAdd(uploaded);
+    if (failure) setError(errorMessage(failure.reason));
+    setUploading(false);
   }
 
   function handleRemove(path: string) {
-    onChange(row.photoPaths.filter((p) => p !== path));
-    // The saved sheet or an existing document may still reference this photo.
+    onRemove(path);
+    // The saved sheet or an existing document may still reference this file.
     if (preservePhotoFiles) return;
     deleteLineItemPhoto(path).catch(() => {
       // The row no longer references it either way — a stray object left in
@@ -388,17 +393,35 @@ function RowPhotoStrip({ row, onChange, preservePhotoFiles }: RowPhotoStripProps
 
   return (
     <div className="sheet-row-photos">
-      {row.photoPaths.map((path) => (
-        <span key={path} className="sheet-photo-thumb">
-          {urls[path] ? <img src={urls[path]} alt="" /> : <span className="sheet-photo-placeholder" />}
-          <button type="button" tabIndex={-1} aria-label="Remove photo" onClick={() => handleRemove(path)}>
-            ×
-          </button>
-        </span>
-      ))}
+      {row.photoPaths.map((path) =>
+        isImageAttachment(path) ? (
+          <span key={path} className="sheet-photo-thumb">
+            {urls[path] ? <img src={urls[path]} alt="" /> : <span className="sheet-photo-placeholder" />}
+            <button type="button" tabIndex={-1} aria-label="Remove photo" onClick={() => handleRemove(path)}>
+              ×
+            </button>
+          </span>
+        ) : (
+          <AttachmentChip
+            key={path}
+            fileName={attachmentFileName(path)}
+            getUrl={() => getLineItemPhotoUrl(path)}
+            onRemove={() => handleRemove(path)}
+          />
+        ),
+      )}
       <label className="sheet-photo-upload">
-        {uploading ? "Uploading…" : "+ Add photo"}
-        <input type="file" accept="image/*" multiple hidden onChange={(e) => handleFiles(e.target.files)} />
+        {uploading ? "Uploading…" : "+ Attach photo or quote"}
+        <input
+          type="file"
+          multiple
+          className="visually-hidden"
+          disabled={uploading}
+          onChange={(e) => {
+            void handleFiles(e.target.files);
+            e.target.value = "";
+          }}
+        />
       </label>
       {error && <span className="sheet-photo-error">{error}</span>}
     </div>
@@ -500,6 +523,18 @@ export function JobSheetLinesGrid({
       el.focus();
       el.select();
     }
+  }
+
+  // Latest rows, for uploads that finish after other edits have been made.
+  const rowsRef = useRef(rows);
+  useEffect(() => {
+    rowsRef.current = rows;
+  }, [rows]);
+
+  function addRowFiles(rowId: string, paths: string[]) {
+    onChange(
+      rowsRef.current.map((r) => (r.id === rowId ? { ...r, photoPaths: [...r.photoPaths, ...paths] } : r)),
+    );
   }
 
   function updateRow(index: number, patch: Partial<SheetRow>) {
@@ -871,7 +906,7 @@ export function JobSheetLinesGrid({
         (Alt+↑/↓ does the same from the keyboard). Click a row's number to
         link its client and expense quantities, so editing either one
         updates both. Hover the thin gap between two rows for a "+" to insert
-        a new line exactly there. The 📷 next to a row's × attaches photos to
+        a new line exactly there. The 📎 next to a row's × attaches photos or supplier quotes to
         that item.
       </p>
 
@@ -1155,10 +1190,12 @@ export function JobSheetLinesGrid({
                     type="button"
                     className={`sheet-photo-toggle${photoCount > 0 ? " sheet-photo-toggle-active" : ""}`}
                     tabIndex={-1}
-                    title={photoCount > 0 ? `${photoCount} photo${photoCount === 1 ? "" : "s"} attached` : "Attach photos"}
+                    aria-label={`Row ${index + 1} attachments`}
+                    aria-expanded={photosOpen}
+                    title={photoCount > 0 ? `${photoCount} file${photoCount === 1 ? "" : "s"} attached` : "Attach photos or quotes"}
                     onClick={() => togglePhotoRow(index)}
                   >
-                    📷{photoCount > 0 && <span className="sheet-photo-count">{photoCount}</span>}
+                    📎{photoCount > 0 && <span className="sheet-photo-count">{photoCount}</span>}
                   </button>
                   <button
                     type="button"
@@ -1175,7 +1212,8 @@ export function JobSheetLinesGrid({
               {photosOpen && (
                 <RowPhotoStrip
                   row={row}
-                  onChange={(paths) => updateRow(index, { photoPaths: paths })}
+                  onAdd={(paths) => addRowFiles(row.id, paths)}
+                  onRemove={(path) => updateRow(index, { photoPaths: row.photoPaths.filter((p) => p !== path) })}
                   preservePhotoFiles={preservePhotoFiles}
                 />
               )}

@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { CompanySelect } from "./CompanySelect";
 import { JobSheetLinesGrid } from "./JobSheetLinesGrid";
+import { JobSheetFiles } from "./JobSheetFiles";
 import { JobSheetInternalDocument } from "./JobSheetInternalDocument";
 import { JobSheetDocument } from "./JobSheetDocument";
 import { withLineTotal } from "../lib/feeCalculations";
@@ -485,7 +486,9 @@ export const JobSheetForm = forwardRef<JobSheetFormHandle, JobSheetFormProps>(fu
         rows={rows}
         onChange={setRows}
         financials={financials}
-        preservePhotoFiles={editingApproved}
+        // A saved sheet keeps its line files until the removal is saved — and
+        // an orphaned object is cheaper than a saved line pointing at nothing.
+        preservePhotoFiles={Boolean(editingId)}
         descriptionSuggestions={commonExpenses.map((e) => e.label)}
         companyName={selectedCompany?.name ?? ""}
       />
@@ -536,6 +539,8 @@ export const JobSheetForm = forwardRef<JobSheetFormHandle, JobSheetFormProps>(fu
           <strong>R {financials.netProfit.toFixed(2)}</strong>
         </div>
       </details>
+
+      <JobSheetFiles jobSheetId={editingId} />
 
       {saveError && (
         <div ref={saveErrorRef} className="banner banner-error">

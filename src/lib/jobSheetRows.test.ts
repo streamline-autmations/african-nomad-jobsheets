@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  attachmentFileName,
   emptySheetRow,
+  isImageAttachment,
   linesToSheetRows,
   sheetRowsToLines,
   supplierCostByClientRow,
@@ -315,5 +317,20 @@ describe("supplierCostByClientRow", () => {
   it("returns zeroes for an empty sheet without throwing", () => {
     expect(supplierCostByClientRow([])).toEqual([]);
     expect(supplierCostByClientRow([emptySheetRow()])).toEqual([0]);
+  });
+});
+
+describe("row attachments", () => {
+  it("tells photos from documents by extension", () => {
+    expect(isImageAttachment("line-photos/r1/abc-shirt.JPG")).toBe(true);
+    expect(isImageAttachment("line-photos/r1/abc-shirt.webp")).toBe(true);
+    expect(isImageAttachment("line-photos/r1/abc-supplier quote.pdf")).toBe(false);
+    expect(isImageAttachment("line-photos/r1/abc-costing.xlsx")).toBe(false);
+  });
+
+  it("shows the uploaded name without the uuid prefix", () => {
+    expect(
+      attachmentFileName("line-photos/r1/0f8fad5b-d9cb-469f-a165-70867728950e-Quote 123.pdf"),
+    ).toBe("Quote 123.pdf");
   });
 });

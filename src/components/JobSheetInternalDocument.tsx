@@ -1,7 +1,14 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { DocumentOverlay } from "./DocumentOverlay";
 import { downloadElementAsPdf } from "../lib/pdfDownload";
-import { linesToSheetRows, rowHasClient, rowHasSupplier, supplierCostByClientRow } from "../lib/jobSheetRows";
+import {
+  attachmentFileName,
+  isImageAttachment,
+  linesToSheetRows,
+  rowHasClient,
+  rowHasSupplier,
+  supplierCostByClientRow,
+} from "../lib/jobSheetRows";
 import { round2 } from "../lib/feeCalculations";
 import { markupPctFromTotals } from "../lib/markup";
 import { errorMessage } from "../lib/errors";
@@ -48,7 +55,7 @@ export function JobSheetInternalDocument({
     .map((row, index) => ({ row, cost: supplierCosts[index] ?? 0 }))
     .filter(({ row }) => rowHasClient(row) || rowHasSupplier(row));
 
-  const photoUrls = useLineItemPhotoUrls(rawRows.flatMap((r) => r.photoPaths));
+  const photoUrls = useLineItemPhotoUrls(rawRows.flatMap((r) => r.photoPaths).filter(isImageAttachment));
 
   const feeLabel = companyName === "Tuscany SA" ? "Silent partner 10%" : "NSA 10%";
   const feeAmount = companyName === "Tuscany SA" ? job.tuscanyFee : job.nsaFee;
@@ -195,7 +202,9 @@ export function JobSheetInternalDocument({
                     {row.photoPaths.length > 0 && (
                       <div className="jobsheet-print-photos">
                         {row.photoPaths.map((path) =>
-                          photoUrls[path] ? (
+                          !isImageAttachment(path) ? (
+                            <span key={path} className="jobsheet-print-file">📄 {attachmentFileName(path)}</span>
+                          ) : photoUrls[path] ? (
                             <img key={path} src={photoUrls[path]} crossOrigin="anonymous" alt="" />
                           ) : null,
                         )}
