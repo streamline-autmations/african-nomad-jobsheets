@@ -18,7 +18,8 @@ supabase/.temp/
 .playwright-mcp/
 
 # Local editor and AI-assistant settings
-.claude/
+.claude/*
+!.claude/skills/
 .mcp.json
 .vscode/
 .idea/
@@ -26,10 +27,8 @@ supabase/.temp/
 
 # Working notes and internal context. These contain client names, commercial
 # terms and margin structures, so they stay on the developer's machine rather
-# than in a public repository.
-AN_JOBSHEET_SYSTEM_CONTEXT.md
-HANDOFF.md
-CLAUDE_CODE_BUILD_PROMPT.md
+# than in a public repository. AGENTS.md points agents here on demand.
+docs/private/
 
 # Real client paperwork used as reference while building (quotes, invoices,
 # job-costing workbooks). Never commit customer documents.
