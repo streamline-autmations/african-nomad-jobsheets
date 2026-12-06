@@ -594,6 +594,7 @@ export const JobSheetForm = forwardRef<JobSheetFormHandle, JobSheetFormProps>(fu
         <JobSheetDocument
           job={draftJobSheet}
           companyName={selectedCompany?.name ?? ""}
+          customerAddress={qboCustomers.find((c) => c.qboCustomerId === selectedQboCustomerId)?.billAddress}
           onClose={() => setShowQuotePreview(false)}
         />
       )}

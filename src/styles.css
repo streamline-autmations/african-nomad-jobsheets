@@ -119,7 +119,8 @@ body {
 }
 
 .field input,
-.field select {
+.field select,
+.field textarea {
   font-size: 1rem;
   padding: 0.5rem;
   border: 1px solid var(--border);
@@ -131,6 +132,7 @@ body {
 
 .field input:focus,
 .field select:focus,
+.field textarea:focus,
 .line-items-row input:focus {
   outline: none;
   border-color: var(--accent);
@@ -1223,6 +1225,27 @@ button.sheet-gutter {
 .nsa-doc-logo {
   max-width: 160px;
   height: auto;
+}
+
+/* The AN lockup is wide with small "PTY LTD" text; give it more room. */
+.an-doc-logo {
+  max-width: min(200px, 30vw);
+}
+
+.doc-customer-panel {
+  max-width: 800px;
+  margin: 0 auto 1rem;
+}
+
+.doc-customer-panel summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+
+.doc-customer-panel textarea {
+  font: inherit;
+  resize: vertical;
 }
 
 .nsa-doc-bill-ship {

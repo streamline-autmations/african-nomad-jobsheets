@@ -1,17 +1,18 @@
 import type { CompanyName } from "../types";
 
-// Placeholder business details for the printed Estimate/Invoice documents —
-// unlike NSA_COMPANY (confirmed from Christiaan's real quote/invoice PDFs),
-// nobody has supplied African Nomad's or Tuscany SA's real registered
-// address, VAT number, or banking details yet. Fill these in with the real
-// values before sending a document to an actual client — right now the
-// address/VAT lines will visibly read "TODO" as a reminder.
+import anLogo from "../assets/an-logo.jpeg";
+
+// Letterhead for the AN/Tuscany job sheet Quote/Invoice. African Nomad's
+// address and VAT number are its own (supplied 2026-12-06); Tuscany SA's are
+// still placeholders that print "TODO" as a reminder. Email/phone are
+// optional and simply left off the document when not set.
 export interface CompanyDetails {
   name: string;
   addressLines: string[];
   vatRegistrationNo: string;
-  email: string;
-  phone: string;
+  email?: string;
+  phone?: string;
+  logoSrc?: string;
   bankName?: string;
   bankAccountType?: string;
   bankAccountNumber?: string;
@@ -29,8 +30,10 @@ function placeholder() {
 
 export const AN_COMPANIES: Record<string, CompanyDetails> = {
   "African Nomad": {
-    name: "African Nomad",
-    ...placeholder(),
+    name: "African Nomad Pty Ltd",
+    addressLines: ["38 Donald Rd", "Glen Donald", "Three Rivers", "1929"],
+    vatRegistrationNo: "4210262269",
+    logoSrc: anLogo,
   },
   "Tuscany SA": {
     name: "Tuscany SA",
