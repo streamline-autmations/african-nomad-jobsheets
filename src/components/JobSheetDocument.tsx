@@ -128,6 +128,7 @@ export function JobSheetDocument({ job, companyName, customerAddress = "", onClo
           <div className="nsa-doc-contact-block">
             {company.email && <div>{company.email}</div>}
             {company.phone && <div>{company.phone}</div>}
+            {company.website && <div>{company.website}</div>}
           </div>
           {company.logoSrc && <img className="nsa-doc-logo an-doc-logo" src={company.logoSrc} alt={company.name} />}
         </div>

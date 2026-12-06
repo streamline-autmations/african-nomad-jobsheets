@@ -12,6 +12,7 @@ export interface CompanyDetails {
   vatRegistrationNo: string;
   email?: string;
   phone?: string;
+  website?: string;
   logoSrc?: string;
   bankName?: string;
   bankAccountType?: string;
@@ -33,6 +34,9 @@ export const AN_COMPANIES: Record<string, CompanyDetails> = {
     name: "African Nomad Pty Ltd",
     addressLines: ["38 Donald Rd", "Glen Donald", "Three Rivers", "1929"],
     vatRegistrationNo: "4210262269",
+    email: "sales@africannomad.co.za",
+    phone: "+27 78 054 1311",
+    website: "africannomad.co.za",
     logoSrc: anLogo,
   },
   "Tuscany SA": {
