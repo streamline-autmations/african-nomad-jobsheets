@@ -8,8 +8,22 @@ import { errorMessage } from "../lib/errors";
 interface JobSheetDocumentProps {
   job: JobSheet;
   companyName: string;
+  /** Bill-to address of the linked QuickBooks customer, used to prefill the customer details. */
+  customerAddress?: string;
   onClose: () => void;
 }
+
+const CUSTOMER_FIELDS = [
+  ["name", "Customer / company"],
+  ["contact", "Contact person"],
+  ["address", "Address"],
+  ["email", "Email"],
+  ["phone", "Phone"],
+  ["vatNo", "Customer VAT no."],
+  ["orderNo", "Order / PO no."],
+] as const;
+
+type CustomerDetails = Record<(typeof CUSTOMER_FIELDS)[number][0], string>;
 
 function formatMoney(value: number): string {
   return `R ${value.toLocaleString("en-US", {
@@ -22,10 +36,23 @@ function formatMoney(value: number): string {
 // document's print layout/CSS (.nsa-quote-print etc. are generic despite the
 // name) so "Print / Save as PDF" behaves identically across both document
 // types in the app.
-export function JobSheetDocument({ job, companyName, onClose }: JobSheetDocumentProps) {
+export function JobSheetDocument({ job, companyName, customerAddress = "", onClose }: JobSheetDocumentProps) {
   const printRef = useRef<HTMLDivElement>(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  // shortcut: typed details live only while this preview is open (not saved to the job sheet); add columns if they need to persist.
+  // Only typed fields are kept; the rest follow the latest job/QuickBooks data (it may still be syncing).
+  const [edits, setEdits] = useState<Partial<CustomerDetails>>({});
+  const customer: CustomerDetails = {
+    name: job.customerNameRaw,
+    contact: "",
+    address: customerAddress,
+    email: "",
+    phone: "",
+    vatNo: "",
+    orderNo: "",
+    ...edits,
+  };
 
   const isInvoiced = Boolean(job.qbdInvoiceTxnId);
   const company = getCompanyDetails(companyName);
@@ -37,7 +64,7 @@ export function JobSheetDocument({ job, companyName, onClose }: JobSheetDocument
     setDownloadError(null);
     setDownloading(true);
     try {
-      const safeCustomer = (job.customerNameRaw || "customer").replace(/[^a-z0-9]+/gi, "-");
+      const safeCustomer = (customer.name || "customer").replace(/[^a-z0-9]+/gi, "-");
       await downloadElementAsPdf(
         printRef.current,
         `${title === "INVOICE" ? "Invoice" : "Quote"}-${safeCustomer}-${job.id.slice(0, 8)}.pdf`,
@@ -64,6 +91,30 @@ export function JobSheetDocument({ job, companyName, onClose }: JobSheetDocument
         </button>
       </div>
 
+      <details className="doc-customer-panel no-print" open>
+        <summary>Customer details (shown in "Bill to")</summary>
+        <div className="form-grid">
+          {CUSTOMER_FIELDS.map(([key, label]) => (
+            <label key={key} className="field">
+              <span>{label}</span>
+              {key === "address" ? (
+                <textarea
+                  rows={3}
+                  value={customer.address}
+                  onChange={(e) => setEdits({ ...edits, address: e.target.value })}
+                />
+              ) : (
+                <input
+                  type={key === "email" ? "email" : key === "phone" ? "tel" : "text"}
+                  value={customer[key]}
+                  onChange={(e) => setEdits({ ...edits, [key]: e.target.value })}
+                />
+              )}
+            </label>
+          ))}
+        </div>
+      </details>
+
       <div className="nsa-quote-print" ref={printRef}>
         <div className="nsa-doc-header">
           <div className="nsa-doc-title-block">
@@ -75,15 +126,22 @@ export function JobSheetDocument({ job, companyName, onClose }: JobSheetDocument
             <div>VAT Registration No. {company.vatRegistrationNo}</div>
           </div>
           <div className="nsa-doc-contact-block">
-            <div>{company.email}</div>
-            <div>{company.phone}</div>
+            {company.email && <div>{company.email}</div>}
+            {company.phone && <div>{company.phone}</div>}
+            {company.website && <div>{company.website}</div>}
           </div>
+          {company.logoSrc && <img className="nsa-doc-logo an-doc-logo" src={company.logoSrc} alt={company.name} />}
         </div>
 
         <div className="nsa-doc-bill-ship">
           <div>
             <strong>Bill to</strong>
-            <div>{job.customerNameRaw || "Unnamed customer"}</div>
+            <div>{customer.name || "Unnamed customer"}</div>
+            {customer.contact && <div>Attn: {customer.contact}</div>}
+            {customer.address && <div className="nsa-doc-address">{customer.address}</div>}
+            {customer.email && <div>{customer.email}</div>}
+            {customer.phone && <div>{customer.phone}</div>}
+            {customer.vatNo && <div>VAT No. {customer.vatNo}</div>}
           </div>
           <div>
             <strong>Job</strong>
@@ -95,6 +153,7 @@ export function JobSheetDocument({ job, companyName, onClose }: JobSheetDocument
           <div>
             <strong>{isInvoiced ? "Invoice details" : "Quote details"}</strong>
             <div>Job sheet ref: {job.id.slice(0, 8)}</div>
+            {customer.orderNo && <div>Order no.: {customer.orderNo}</div>}
             <div>{isInvoiced ? "Invoice date" : "Quote date"}: {date ? new Date(date).toLocaleDateString("en-ZA") : ""}</div>
             {job.eventDate && <div>Event date: {new Date(job.eventDate).toLocaleDateString("en-ZA")}</div>}
           </div>

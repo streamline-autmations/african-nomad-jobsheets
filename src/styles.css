@@ -119,7 +119,8 @@ body {
 }
 
 .field input,
-.field select {
+.field select,
+.field textarea {
   font-size: 1rem;
   padding: 0.5rem;
   border: 1px solid var(--border);
@@ -131,6 +132,7 @@ body {
 
 .field input:focus,
 .field select:focus,
+.field textarea:focus,
 .line-items-row input:focus {
   outline: none;
   border-color: var(--accent);
@@ -715,6 +717,7 @@ button.sheet-gutter {
 }
 
 .sheet-photo-upload {
+  position: relative; /* anchors its visually-hidden input */
   font-size: 0.72rem;
   color: var(--accent);
   cursor: pointer;
@@ -1224,6 +1227,27 @@ button.sheet-gutter {
   height: auto;
 }
 
+/* The AN lockup is wide with small "PTY LTD" text; give it more room. */
+.an-doc-logo {
+  max-width: min(200px, 30vw);
+}
+
+.doc-customer-panel {
+  max-width: 800px;
+  margin: 0 auto 1rem;
+}
+
+.doc-customer-panel summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+
+.doc-customer-panel textarea {
+  font: inherit;
+  resize: vertical;
+}
+
 .nsa-doc-bill-ship {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1594,4 +1618,93 @@ button.sheet-gutter {
   .jobsheet-print-totals {
     break-inside: avoid;
   }
+}
+
+/* A document (supplier quote, spec sheet) attached to a row — a named link,
+   sized to sit in the same strip as the photo thumbnails. */
+.sheet-file-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  max-width: 14rem;
+  height: 2.8rem;
+  padding: 0 0.6rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 0.72rem;
+}
+
+.sheet-file-open {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: none;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.sheet-file-open:hover,
+.sheet-file-open:focus-visible {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.sheet-file-remove {
+  position: absolute;
+  top: -0.4rem;
+  right: -0.4rem;
+  width: 1rem;
+  height: 1rem;
+  line-height: 1;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.65rem;
+  padding: 0;
+  cursor: pointer;
+}
+
+.sheet-file-remove:hover {
+  color: var(--danger);
+}
+
+/* Hidden file input that stays keyboard-reachable through its label. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.sheet-photo-upload:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.job-sheet-files {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  padding: 0.6rem 0.75rem;
+}
+
+.job-sheet-files h3 {
+  margin: 0 0 0.4rem;
+  font-size: 0.85rem;
+}
+
+.job-sheet-files .sheet-row-photos {
+  padding: 0;
+  background: transparent;
+  border-bottom: none;
+}
+
+.jobsheet-print-file {
+  font-size: 0.85em;
+  color: var(--text-muted);
 }
