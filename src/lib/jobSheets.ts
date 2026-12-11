@@ -224,12 +224,19 @@ function financialsToRow(financials: JobSheetFinancials) {
 // Recomputes the fee cascade server-side-of-the-client (i.e. right before the
 // write) rather than trusting whatever numbers happen to be sitting in
 // component state, so a stale render can never persist wrong fee amounts.
+//
+// `newId` gives a new sheet its id up front, so inserting it again — a retry
+// after a lost response, or a second editor restored from the same backup —
+// can't create a second row.
 export async function saveJobSheet(
   input: SaveJobSheetInput,
   existing?: EditableJobSheet,
+  newId?: string,
 ): Promise<JobSheet> {
   const client = requireSupabase();
-  const revision = existing?.status === "approved" ? existing.editRevision : undefined;
+  // Drafts are checked too: with auto-save, two open editors would otherwise
+  // silently overwrite each other.
+  const revision = existing?.editRevision;
   if (existing?.status === "approved" && revision === undefined) {
     throw new Error("Approved editing requires the job sheet database update.");
   }
@@ -263,10 +270,17 @@ export async function saveJobSheet(
   // queue payloads, and an NSA document has its own record and lifecycle.
   const query = existing
     ? client.from("job_sheets").update(row).eq("id", existing.id).eq("status", existing.status)
-    : client.from("job_sheets").insert(row);
-  if (revision !== undefined) query.eq("edit_revision", revision);
+    : client.from("job_sheets").insert({ ...row, ...(newId ? { id: newId } : {}) });
+  if (existing && revision !== undefined) query.eq("edit_revision", revision);
 
   const { data, error } = await query.select("*").maybeSingle();
+  if (error?.code === "23505" && newId && !existing) {
+    const current = await fetchJobSheetById(newId);
+    if (current.status !== "draft") {
+      throw new Error("This job sheet was already saved and is no longer a draft.");
+    }
+    return saveJobSheet(input, { ...current, status: "draft" });
+  }
   if (error) throw error;
   if (!data) {
     throw new Error(existing

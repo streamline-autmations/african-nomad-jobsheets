@@ -3,9 +3,10 @@ import { JobSheetForm, type JobSheetFormHandle } from "./components/JobSheetForm
 import { ApprovalView } from "./components/ApprovalView";
 import { NsaQuoteForm } from "./components/NsaQuoteForm";
 import { NsaQuoteList } from "./components/NsaQuoteList";
+import { QuoteRegister } from "./components/QuoteRegister";
 import { supabaseConfigured } from "./lib/supabase";
 
-type Tab = "new" | "approvals" | "nsa-new" | "nsa-quotes";
+type Tab = "new" | "approvals" | "nsa-new" | "nsa-quotes" | "quotes";
 
 const COPY_NOTICE =
   "Copied as a new draft — you're now editing the copy. The original is unchanged.";
@@ -16,8 +17,11 @@ export default function App() {
   // user switches to it, without the two components needing to share state.
   const [nsaQuoteListKey, setNsaQuoteListKey] = useState(0);
   // Set by Approvals' "Edit" button, read by JobSheetForm to load that sheet
-  // instead of starting blank — cleared once the edit is saved.
+  // instead of starting blank.
   const [editJobSheetId, setEditJobSheetId] = useState<string | null>(null);
+  // Bumped by "New Job Sheet" so it always opens a blank sheet — a saved new
+  // sheet stays open in the editor, under the same key, until then.
+  const [newSheetCount, setNewSheetCount] = useState(0);
   // Shown above the form when it opens — e.g. to say it's now on a copy,
   // which otherwise looks identical to the original.
   const [editNotice, setEditNotice] = useState<string | null>(null);
@@ -40,6 +44,7 @@ export default function App() {
             onClick={() => {
               setEditJobSheetId(null);
               setEditNotice(null);
+              setNewSheetCount((n) => n + 1);
               setTab("new");
             }}
           >
@@ -71,6 +76,13 @@ export default function App() {
           >
             NSA Quotes
           </button>
+          <button
+            type="button"
+            className={tab === "quotes" ? "active" : ""}
+            onClick={() => setTab("quotes")}
+          >
+            Quotes
+          </button>
         </nav>
       </header>
 
@@ -83,15 +95,10 @@ export default function App() {
         )}
         {tab === "new" && (
           <JobSheetForm
-            key={editJobSheetId ?? "new"}
+            key={editJobSheetId ?? `new-${newSheetCount}`}
             ref={jobSheetFormRef}
             editJobSheetId={editJobSheetId}
             notice={editNotice}
-            onEditSaved={() => {
-              setEditJobSheetId(null);
-              setEditNotice(null);
-              setTab("approvals");
-            }}
             onCopied={(id) => openInEditor(id, COPY_NOTICE)}
           />
         )}
@@ -110,6 +117,7 @@ export default function App() {
           />
         )}
         {tab === "nsa-quotes" && <NsaQuoteList key={nsaQuoteListKey} />}
+        {tab === "quotes" && <QuoteRegister />}
       </main>
 
       <footer className="app-footer">

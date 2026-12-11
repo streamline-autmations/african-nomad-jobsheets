@@ -11,6 +11,7 @@ import {
   type SheetRow,
 } from "../lib/jobSheetRows";
 import { deleteLineItemPhoto, getLineItemPhotoUrl, uploadLineItemPhoto } from "../lib/jobSheets";
+import { applyClipboardGrid, parseClipboardGrid, pasteColumns } from "../lib/jobSheetPaste";
 import { AttachmentChip } from "./AttachmentChip";
 import { useLineItemPhotoUrls } from "../lib/useLineItemPhotoUrls";
 import { errorMessage } from "../lib/errors";
@@ -29,26 +30,6 @@ import type { JobSheetFinancials } from "../types";
 // Nothing on this grid animates. For a spreadsheet, stillness is the point:
 // the only thing that moves is the cell cursor, and it moves instantly.
 // ---------------------------------------------------------------------------
-
-/**
- * Where a pasted block lands, in visual order.
- *
- * Only the columns a person types into. The VAT-inclusive fields, both CE
- * TOTAL columns and MARK-UP are all worked out by the sheet, so pasting into
- * them would either be overwritten immediately or reprice the line — and
- * consuming a clipboard position for them would shift every column after it.
- * The rule is simple enough to say out loud: paste fills the columns you would
- * have typed, starting at the cell you are in.
- */
-const PASTE_COLS = [
-  "clientDescription",
-  "clientQty",
-  "clientExcl",
-  "supplierDescription",
-  "supplierQty",
-  "supplierExcl",
-  "vendorName",
-] as const;
 
 /** Focusable cells, in the order they appear across a row. */
 const COLS = [
@@ -77,16 +58,6 @@ export function parseNumeric(raw: string): number | null {
   if (!Number.isFinite(value)) return null;
   // "(1,200)" is accounting notation for a negative.
   return /^\(.*\)$/.test(raw.trim()) ? -value : value;
-}
-
-/** Splits pasted clipboard text into a grid, the way Excel writes it. */
-export function parseClipboardGrid(text: string): string[][] {
-  return text
-    .replace(/\r\n/g, "\n")
-    .replace(/\r/g, "\n")
-    .replace(/\n+$/, "")
-    .split("\n")
-    .map((line) => line.split("\t"));
 }
 
 interface NumberCellProps {
@@ -447,6 +418,7 @@ export function JobSheetLinesGrid({
 }: JobSheetLinesGridProps) {
   const bulkMarginId = useId();
   const gridRef = useRef<HTMLDivElement>(null);
+  const [pasteError, setPasteError] = useState("");
   const [bulkMargin, setBulkMargin] = useState("");
   // Set when a keystroke or paste adds rows, so focus can follow into a row
   // that doesn't exist yet at the time the key is handled.
@@ -825,40 +797,19 @@ export function JobSheetLinesGrid({
     if (rowAttr === null || !colAttr) return;
 
     const text = e.clipboardData.getData("text/plain");
-    if (!text) return;
+    setPasteError("");
+    if (!/[\t\r\n]/.test(text)) return; // Native single-cell editing.
 
-    const grid = parseClipboardGrid(text);
-    // A single cell with no tabs or newlines is an ordinary paste — let the
-    // browser put it in the field the user is actually in.
-    if (grid.length === 1 && grid[0].length === 1) return;
-
-    e.preventDefault();
-
-    const startRow = Number(rowAttr);
-    // A paste starting on a derived column begins at the next typed column
-    // instead, rather than silently going nowhere.
-    const startCol = Math.max(
-      0,
-      (PASTE_COLS as readonly string[]).indexOf(colAttr) === -1
-        ? (PASTE_COLS as readonly string[]).findIndex(
-            (c) => COLS.indexOf(c as Col) > COLS.indexOf(colAttr),
-          )
-        : (PASTE_COLS as readonly string[]).indexOf(colAttr),
-    );
-    let next = grownTo(rows, startRow + grid.length);
-
-    grid.forEach((line, r) => {
-      const rowIndex = startRow + r;
-      let row = next[rowIndex];
-      line.forEach((value, c) => {
-        const col = PASTE_COLS[startCol + c];
-        if (!col) return; // pasted wider than the sheet — drop the overflow
-        row = setCell(row, col, value.trim());
-      });
-      next = next.map((existing, i) => (i === rowIndex ? row : existing));
-    });
-
-    onChange(next);
+    try {
+      const grid = parseClipboardGrid(text);
+      if (grid.length === 1 && grid[0].length === 1 && !text.trimEnd().startsWith('"')) return;
+      e.preventDefault();
+      const startColumn = pasteColumns.find((col) => COLS.indexOf(col) >= COLS.indexOf(colAttr));
+      if (startColumn) onChange(applyClipboardGrid(rows, grid, Number(rowAttr), startColumn));
+    } catch (err) {
+      e.preventDefault();
+      setPasteError(errorMessage(err));
+    }
   }
 
   // --- totals ---------------------------------------------------------------
@@ -910,6 +861,7 @@ export function JobSheetLinesGrid({
         that item.
       </p>
 
+      {pasteError && <p role="alert">{pasteError}</p>}
       <div className="sheet-scroll">
         {/*
           The keydown/paste handlers here are deliberate event delegation: the

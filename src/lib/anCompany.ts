@@ -3,12 +3,14 @@ import type { CompanyName } from "../types";
 import anLogo from "../assets/an-logo.jpeg";
 
 // Letterhead for the AN/Tuscany job sheet Quote/Invoice. African Nomad's
-// address and VAT number are its own (supplied 2026-12-06); Tuscany SA's are
-// still placeholders that print "TODO" as a reminder. Email/phone are
-// optional and simply left off the document when not set.
+// details supplied 2026-12-06; Tuscany's match its own quote PDF (2026-12-09).
+// Email/phone are optional and simply left off the document when not set.
 export interface CompanyDetails {
   name: string;
   addressLines: string[];
+  /** A second address printed beside the first (Tuscany's Johannesburg branch). */
+  secondAddressLines?: string[];
+  regNo?: string;
   vatRegistrationNo: string;
   email?: string;
   phone?: string;
@@ -18,6 +20,8 @@ export interface CompanyDetails {
   bankAccountType?: string;
   bankAccountNumber?: string;
   bankBranchCode?: string;
+  /** Default "Your rep" block on the quote; editable per quote. */
+  rep?: { name: string; phone: string; email: string };
 }
 
 function placeholder() {
@@ -40,8 +44,14 @@ export const AN_COMPANIES: Record<string, CompanyDetails> = {
     logoSrc: anLogo,
   },
   "Tuscany SA": {
-    name: "Tuscany SA",
-    ...placeholder(),
+    name: "Tuscany Distributors (Pty) Ltd",
+    addressLines: ["54 Burn street", "Rustenburg", "0299"],
+    secondAddressLines: ["8 Regina Street", "Unigray", "Johannesburg", "2197"],
+    regNo: "2022/302976/07",
+    vatRegistrationNo: "4670305426",
+    email: "admin@tuscany-sa.co.za",
+    phone: "0827780246",
+    rep: { name: "Saroj Africa", phone: "0827780246", email: "admin@tuscany-sa.co.za" },
   },
 };
 

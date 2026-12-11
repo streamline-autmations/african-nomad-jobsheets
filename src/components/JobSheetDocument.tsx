@@ -1,15 +1,21 @@
 import { useRef, useState } from "react";
 import { DocumentOverlay } from "./DocumentOverlay";
+import { QuotePreview } from "./QuotePreview";
 import { getCompanyDetails } from "../lib/anCompany";
 import { downloadElementAsPdf } from "../lib/pdfDownload";
 import type { JobSheet } from "../types";
 import { errorMessage } from "../lib/errors";
+import type { QuoteCustomerDefaults, QuoteType } from "../lib/clientQuote";
 
 interface JobSheetDocumentProps {
   job: JobSheet;
   companyName: string;
   /** Bill-to address of the linked QuickBooks customer, used to prefill the customer details. */
   customerAddress?: string;
+  /** Which client quote to show while the job isn't invoiced yet. */
+  quoteType: QuoteType;
+  /** Linked QuickBooks customer details used to prefill the quote. */
+  customer?: QuoteCustomerDefaults;
   onClose: () => void;
 }
 
@@ -32,11 +38,25 @@ function formatMoney(value: number): string {
   })}`;
 }
 
+// Until the job is invoiced this is one of the numbered client quotes (see
+// QuotePreview); once invoiced it is the invoice below, unchanged.
+export function JobSheetDocument({ quoteType, customer, ...props }: JobSheetDocumentProps) {
+  if (!props.job.qbdInvoiceTxnId) {
+    return <QuotePreview quoteType={quoteType} job={props.job} customer={customer} onClose={props.onClose} />;
+  }
+  return <JobSheetInvoiceDocument {...props} />;
+}
+
 // Client-facing Quote/Invoice for an AN Job Sheet — shares the NSA Quote
 // document's print layout/CSS (.nsa-quote-print etc. are generic despite the
 // name) so "Print / Save as PDF" behaves identically across both document
 // types in the app.
-export function JobSheetDocument({ job, companyName, customerAddress = "", onClose }: JobSheetDocumentProps) {
+function JobSheetInvoiceDocument({
+  job,
+  companyName,
+  customerAddress = "",
+  onClose,
+}: Omit<JobSheetDocumentProps, "quoteType" | "customer">) {
   const printRef = useRef<HTMLDivElement>(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);

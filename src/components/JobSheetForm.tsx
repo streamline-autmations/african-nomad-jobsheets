@@ -1,10 +1,11 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { CompanySelect } from "./CompanySelect";
 import { JobSheetLinesGrid } from "./JobSheetLinesGrid";
 import { JobSheetFiles } from "./JobSheetFiles";
 import { JobSheetInternalDocument } from "./JobSheetInternalDocument";
 import { JobSheetDocument } from "./JobSheetDocument";
 import { withLineTotal } from "../lib/feeCalculations";
+import { QUOTE_TYPE_LABELS, quoteTypesForCompany, type QuoteType } from "../lib/clientQuote";
 import { linesToSheetRows, sheetRowsToLines, type SheetRow } from "../lib/jobSheetRows";
 import {
   calculateJobSheetEditFinancials,
@@ -15,7 +16,19 @@ import {
   isJobSheetEditable,
   saveJobSheet,
   type EditableJobSheet,
+  type SaveJobSheetInput,
 } from "../lib/jobSheets";
+import {
+  AUTOSAVE_DELAY_MS,
+  clearBackup,
+  createSerialSaver,
+  formSnapshot,
+  readBackup,
+  restoreDecision,
+  writeBackup,
+  type JobSheetBackup,
+  type JobSheetFormState,
+} from "../lib/jobSheetAutosave";
 import {
   nsaQboCustomerLabel,
   syncAndFetchNsaQboCustomers,
@@ -28,14 +41,38 @@ interface JobSheetFormProps {
   /** When set, loads that existing sheet for editing instead of starting blank
    * (e.g. an AN Job Sheet created from an NSA Quote, which has no expenses yet). */
   editJobSheetId?: string | null;
-  /** Called after a successful draft edit — lets the caller navigate
-   * back (e.g. to Approvals) instead of leaving a stale editing session open. */
-  onEditSaved?: () => void;
   /** Shown as a banner above the form, e.g. after opening a fresh copy. */
   notice?: string | null;
   /** Called with the new draft's id once "Copy job sheet" has saved it, so
    * the caller can switch the editor over to the copy. */
   onCopied?: (id: string) => void;
+}
+
+const BLANK_SNAPSHOT = formSnapshot({
+  companyId: "",
+  customerNameRaw: "",
+  isNewCustomer: false,
+  selectedQboCustomerId: null,
+  jobDescription: "",
+  eventDate: "",
+  rows: [],
+});
+
+interface RestoreOffer {
+  backup: JobSheetBackup;
+  stale: boolean;
+}
+
+/** The offer to make for a sheet's local backup, if any; drops a backup that
+ * has nothing to offer. */
+function restoreOfferFor(sheetId: string | undefined, savedSnapshot: string): RestoreOffer | null {
+  const backup = readBackup(sheetId);
+  const decision = restoreDecision(backup, savedSnapshot);
+  if (!backup || decision === "none") {
+    clearBackup(sheetId);
+    return null;
+  }
+  return { backup, stale: decision === "stale" };
 }
 
 /** Lets the app header's "Copy Job Sheet" button run the same copy as the
@@ -45,7 +82,7 @@ export interface JobSheetFormHandle {
 }
 
 export const JobSheetForm = forwardRef<JobSheetFormHandle, JobSheetFormProps>(function JobSheetForm(
-  { editJobSheetId, onEditSaved, notice, onCopied },
+  { editJobSheetId, notice, onCopied },
   ref,
 ) {
   const [companies, setCompanies] = useState<Company[]>([]);
@@ -83,16 +120,31 @@ export const JobSheetForm = forwardRef<JobSheetFormHandle, JobSheetFormProps>(fu
   const [copying, setCopying] = useState(false);
   // State lags a fast double-click; this doesn't.
   const copyInFlight = useRef(false);
-  const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [savedAt, setSavedAt] = useState<Date | null>(null);
+  // What the database holds, as formSnapshot; undefined until an existing
+  // sheet has loaded. On screen != this means unsaved changes.
+  const [savedSnapshot, setSavedSnapshot] = useState<string | undefined>(
+    editJobSheetId ? undefined : BLANK_SNAPSHOT,
+  );
+  const [restoreOffer, setRestoreOffer] = useState<RestoreOffer | null>(
+    () => (editJobSheetId ? null : restoreOfferFor(undefined, BLANK_SNAPSHOT)),
+  );
+  // Mirrors of editingSheet / savedSnapshot that a save updates at once: a
+  // save queued behind another runs before React re-renders, and must see
+  // the row the first one inserted or a new sheet would be inserted twice.
+  const sheetRef = useRef<EditableJobSheet | undefined>(undefined);
+  // The id a new sheet is inserted under — see saveJobSheet's newId.
+  const newIdRef = useRef<string>(crypto.randomUUID());
+  const savedRef = useRef(savedSnapshot);
   // The header's Copy button sits a long way above the form's banners, so an
   // error has to come into view or the click looks like it did nothing.
-  const saveErrorRef = useRef<HTMLDivElement>(null);
+  const saveErrorRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (saveError) saveErrorRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [saveError]);
   const [showPrintPreview, setShowPrintPreview] = useState(false);
-  const [showQuotePreview, setShowQuotePreview] = useState(false);
+  const [quotePreview, setQuotePreview] = useState<QuoteType | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -143,14 +195,29 @@ export const JobSheetForm = forwardRef<JobSheetFormHandle, JobSheetFormProps>(fu
         if (!isJobSheetEditable(job.status)) {
           throw new Error(`This job sheet is now ${job.status}. Open it in Approved Job Sheets to review its status.`);
         }
-        setEditingSheet({ ...job, status: job.status });
-        setCompanyId(job.companyId);
-        setCustomerNameRaw(job.customerNameRaw);
-        setIsNewCustomer(job.qboCustomerId === null);
-        setSelectedQboCustomerId(job.qboCustomerId);
-        setJobDescription(job.jobDescription);
-        setEventDate(job.eventDate ?? "");
-        setRows(linesToSheetRows(job.clientLines, job.expenseLines));
+        const loaded: JobSheetFormState = {
+          companyId: job.companyId,
+          customerNameRaw: job.customerNameRaw,
+          isNewCustomer: job.qboCustomerId === null,
+          selectedQboCustomerId: job.qboCustomerId,
+          jobDescription: job.jobDescription,
+          eventDate: job.eventDate ?? "",
+          rows: linesToSheetRows(job.clientLines, job.expenseLines),
+        };
+        const snapshot = formSnapshot(loaded);
+        const sheet = { ...job, status: job.status };
+        sheetRef.current = sheet;
+        savedRef.current = snapshot;
+        setEditingSheet(sheet);
+        setCompanyId(loaded.companyId);
+        setCustomerNameRaw(loaded.customerNameRaw);
+        setIsNewCustomer(loaded.isNewCustomer);
+        setSelectedQboCustomerId(loaded.selectedQboCustomerId);
+        setJobDescription(loaded.jobDescription);
+        setEventDate(loaded.eventDate);
+        setRows(loaded.rows);
+        setSavedSnapshot(snapshot);
+        setRestoreOffer(restoreOfferFor(job.id, snapshot));
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -213,6 +280,7 @@ export const JobSheetForm = forwardRef<JobSheetFormHandle, JobSheetFormProps>(fu
   // works from loose draft state that may not be saved yet — so this fills
   // in the fields a real saved row would have with drafty placeholders
   // rather than requiring a save first just to see what it'll look like.
+  const selectedQboCustomer = qboCustomers.find((c) => c.qboCustomerId === selectedQboCustomerId);
   const draftJobSheet: JobSheet = useMemo(
     () => ({
       ...financials,
@@ -246,15 +314,15 @@ export const JobSheetForm = forwardRef<JobSheetFormHandle, JobSheetFormProps>(fu
     ],
   );
 
-  function resetForm() {
-    setCompanyId("");
-    setCustomerNameRaw("");
-    setIsNewCustomer(false);
-    setSelectedQboCustomerId(null);
+  function applyFormState(state: JobSheetFormState) {
+    setCompanyId(state.companyId);
+    setCustomerNameRaw(state.customerNameRaw);
+    setIsNewCustomer(state.isNewCustomer);
+    setSelectedQboCustomerId(state.selectedQboCustomerId);
     setStaleCustomerNotice(null);
-    setJobDescription("");
-    setEventDate("");
-    setRows(linesToSheetRows([], []));
+    setJobDescription(state.jobDescription);
+    setEventDate(state.eventDate);
+    setRows(state.rows);
   }
 
   function validationError(): string | null {
@@ -281,33 +349,139 @@ export const JobSheetForm = forwardRef<JobSheetFormHandle, JobSheetFormProps>(fu
     };
   }
 
+  const formState: JobSheetFormState = useMemo(
+    () => ({
+      companyId,
+      customerNameRaw,
+      isNewCustomer,
+      selectedQboCustomerId,
+      jobDescription,
+      eventDate,
+      rows,
+    }),
+    [companyId, customerNameRaw, isNewCustomer, selectedQboCustomerId, jobDescription, eventDate, rows],
+  );
+  const currentSnapshot = useMemo(() => formSnapshot(formState), [formState]);
+  const dirty = savedSnapshot !== undefined && currentSnapshot !== savedSnapshot;
+  const invalid = validationError();
+  // Approved sheets feed QuickBooks, so they only ever save on an explicit
+  // click. A pending restore offer also holds auto-save, or it would save over
+  // the edits being offered back.
+  const autoSaveBlocked =
+    editingApproved || Boolean(restoreOffer) || loadingEditor || savedSnapshot === undefined;
+
+  // Read by saves that run after this render: a queued save, and the flush
+  // when the form unmounts.
+  const latest = useRef<
+    | {
+        input: SaveJobSheetInput;
+        state: JobSheetFormState;
+        snapshot: string;
+        invalid: string | null;
+        autoSaveBlocked: boolean;
+      }
+    | undefined
+  >(undefined);
+  latest.current = { input: formInput(), state: formState, snapshot: currentSnapshot, invalid, autoSaveBlocked };
+
+  // Every save — Save, Copy's first save, auto-save — goes through this one
+  // queue, so two never run at once and a new sheet is inserted exactly once.
+  const [saver] = useState(() =>
+    createSerialSaver(async () => {
+      const now = latest.current;
+      const existing = sheetRef.current;
+      if (!now || now.invalid || savedRef.current === undefined) return;
+      // What this save stores — half-filled row content isn't, so it stays unsaved.
+      const target = formSnapshot(now.state, false);
+      if (target === savedRef.current) return;
+      setSaving(true);
+      try {
+        const saved = await saveJobSheet(now.input, existing, existing ? undefined : newIdRef.current);
+        const sheet: EditableJobSheet = { ...saved, status: existing?.status ?? "draft" };
+        sheetRef.current = sheet;
+        savedRef.current = target;
+        setEditingSheet(sheet);
+        setSavedSnapshot(target);
+        setSavedAt(new Date());
+        setSaveError(null);
+        if (!existing) {
+          // From here on its backup lives under its id. Only drop the "new"
+          // backup if it is this sheet's — another tab may own it.
+          if (readBackup(undefined)?.newId === sheet.id) clearBackup(undefined);
+          // Edits made during the insert: if this editor has unmounted, its
+          // backup effect can no longer move them under the new id.
+          const after = latest.current;
+          if (after && after.snapshot !== target) {
+            writeBackup(sheet.id, { at: new Date().toISOString(), base: target, state: after.state });
+          }
+        }
+      } finally {
+        setSaving(false);
+      }
+    }),
+  );
+
+  const autoSave = useCallback(() => {
+    // During a copy, pending edits belong to the copy, not the original.
+    if (latest.current?.autoSaveBlocked || copyInFlight.current) return;
+    saver.save().catch((err: unknown) => setSaveError(errorMessage(err)));
+  }, [saver]);
+
+  useEffect(() => {
+    if (!dirty || invalid || autoSaveBlocked) return;
+    const timer = setTimeout(autoSave, AUTOSAVE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [currentSnapshot, dirty, invalid, autoSaveBlocked, autoSave]);
+
+  // Leaving the tab, or the app going to the background (phones kill
+  // background tabs), saves now rather than in three seconds.
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") autoSave();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      autoSave();
+    };
+  }, [autoSave]);
+
+  // Anything not in the database yet — an invalid new sheet, an approved
+  // sheet, a failed or offline save — is kept on this device until saved.
+  useEffect(() => {
+    if (savedSnapshot === undefined || restoreOffer) return;
+    if (dirty) {
+      writeBackup(editingId, {
+        at: new Date().toISOString(),
+        base: savedSnapshot,
+        state: formState,
+        newId: editingId ? undefined : newIdRef.current,
+      });
+    }
+    else clearBackup(editingId);
+  }, [dirty, editingId, formState, savedSnapshot, restoreOffer]);
+
+  const unsaved = dirty || saving;
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsaved]);
+
   async function handleSave() {
     setSaveError(null);
-    setSaveMessage(null);
-
-    const invalid = validationError();
     if (invalid) {
       setSaveError(invalid);
       return;
     }
-
-    setSaving(true);
     try {
-      const saved = await saveJobSheet(formInput(), editingSheet);
-      if (editingApproved) {
-        setEditingSheet({ ...saved, status: "approved" });
-        setSaveMessage("Approved job sheet updated.");
-      } else if (editingId) {
-        setSaveMessage("Draft updated.");
-        onEditSaved?.();
-      } else {
-        setSaveMessage("Draft saved.");
-        resetForm();
-      }
+      await saver.save();
     } catch (err) {
       setSaveError(errorMessage(err));
-    } finally {
-      setSaving(false);
     }
   }
 
@@ -316,11 +490,9 @@ export const JobSheetForm = forwardRef<JobSheetFormHandle, JobSheetFormProps>(fu
   // sheet that was never saved is saved as a draft first, so "copy" always
   // leaves two job sheets behind: the original and the copy.
   async function handleCopy() {
-    if (loadingEditor || loadError || saving || copyInFlight.current) return;
+    if (loadingEditor || loadError || copyInFlight.current) return;
     setSaveError(null);
-    setSaveMessage(null);
 
-    const invalid = validationError();
     if (invalid) {
       setSaveError(invalid);
       return;
@@ -335,15 +507,18 @@ export const JobSheetForm = forwardRef<JobSheetFormHandle, JobSheetFormProps>(fu
     );
     if (!confirmed) return;
 
+    const { input } = latest.current!;
     copyInFlight.current = true;
     setCopying(true);
     try {
-      if (!editingId) {
-        const saved = await saveJobSheet(formInput());
-        // So a retry after a failed copy doesn't save the original twice.
-        setEditingSheet({ ...saved, status: "draft" });
-      }
-      const copy = await copyJobSheet(formInput());
+      // Through the save queue: if an auto-save is already inserting this
+      // sheet, this waits for it rather than inserting a second row.
+      if (!sheetRef.current) await saver.save();
+      const copy = await copyJobSheet(input);
+      // The edits went into the copy; don't let the unmount flush or a local
+      // backup put them into the original as well.
+      latest.current!.autoSaveBlocked = true;
+      clearBackup(sheetRef.current?.id);
       onCopied?.(copy.id);
     } catch (err) {
       setSaveError(errorMessage(err));
@@ -370,6 +545,43 @@ export const JobSheetForm = forwardRef<JobSheetFormHandle, JobSheetFormProps>(fu
   return (
     <div className="job-sheet-form">
       {notice && <div className="banner banner-success">{notice}</div>}
+      {restoreOffer && (
+        <div className="banner banner-warning" role="alert">
+          <p>
+            This device has unsaved changes to this job sheet from{" "}
+            {new Date(restoreOffer.backup.at).toLocaleString()}.
+            {restoreOffer.stale &&
+              " The saved job sheet has changed since then — restoring replaces those changes once you save."}
+          </p>
+          <div className="form-actions">
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => {
+                // A restored new sheet keeps the id its first editor may
+                // already be inserting, so the two can't make two rows.
+                if (restoreOffer.backup.newId && !sheetRef.current) {
+                  newIdRef.current = restoreOffer.backup.newId;
+                }
+                applyFormState(restoreOffer.backup.state);
+                setRestoreOffer(null);
+              }}
+            >
+              Restore unsaved changes
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => {
+                clearBackup(editingId);
+                setRestoreOffer(null);
+              }}
+            >
+              Discard
+            </button>
+          </div>
+        </div>
+      )}
       {editingApproved ? (
         <div className="banner banner-warning">
           Editing an approved job sheet. Changes apply to the internal sheet only. Existing
@@ -379,6 +591,9 @@ export const JobSheetForm = forwardRef<JobSheetFormHandle, JobSheetFormProps>(fu
         <div className="banner">Editing an existing draft — changes replace what&apos;s there.</div>
       )}
 
+      {/* Locked while a copy runs (edits would land in neither sheet) and while
+          a restore offer waits (edits would be neither saved nor backed up). */}
+      <fieldset disabled={copying || Boolean(restoreOffer)} style={{ display: "contents" }}>
       <div className="form-section-heading">
         <h3>Job details</h3>
         {!editingApproved && (
@@ -492,6 +707,7 @@ export const JobSheetForm = forwardRef<JobSheetFormHandle, JobSheetFormProps>(fu
         descriptionSuggestions={commonExpenses.map((e) => e.label)}
         companyName={selectedCompany?.name ?? ""}
       />
+      </fieldset>
 
       {/* The sheet's own footer carries the numbers staff read. This is the
           rest of the cascade — real, but not part of the spreadsheet face, so
@@ -542,13 +758,6 @@ export const JobSheetForm = forwardRef<JobSheetFormHandle, JobSheetFormProps>(fu
 
       <JobSheetFiles jobSheetId={editingId} />
 
-      {saveError && (
-        <div ref={saveErrorRef} className="banner banner-error">
-          {saveError}
-        </div>
-      )}
-      {saveMessage && <div className="banner banner-success" role="status">{saveMessage}</div>}
-
       <div className="form-actions">
         <button
           type="button"
@@ -557,17 +766,15 @@ export const JobSheetForm = forwardRef<JobSheetFormHandle, JobSheetFormProps>(fu
         >
           Print job sheet
         </button>
+        {quoteTypesForCompany(selectedCompany?.name ?? "").map((type) => (
+          <button key={type} type="button" className="btn-secondary" onClick={() => setQuotePreview(type)}>
+            {QUOTE_TYPE_LABELS[type]}
+          </button>
+        ))}
         <button
           type="button"
           className="btn-secondary"
-          onClick={() => setShowQuotePreview(true)}
-        >
-          View / print quote
-        </button>
-        <button
-          type="button"
-          className="btn-secondary"
-          disabled={saving || copying}
+          disabled={copying}
           onClick={handleCopy}
         >
           {copying ? "Copying…" : "Copy job sheet"}
@@ -575,11 +782,25 @@ export const JobSheetForm = forwardRef<JobSheetFormHandle, JobSheetFormProps>(fu
         <button
           type="button"
           className="btn-primary"
-          disabled={saving || copying}
+          disabled={copying}
           onClick={handleSave}
         >
-          {saving ? "Saving…" : editingId ? "Save changes" : "Save draft"}
+          {editingId ? "Save changes" : "Save draft"}
         </button>
+        <p
+          ref={saveErrorRef}
+          className={saveError && !saving ? "field-note sheet-photo-error" : "field-note"}
+          role="status"
+        >
+          {saving
+            ? "Saving…"
+            : saveError ??
+              (dirty
+                ? "Unsaved changes"
+                : savedAt
+                  ? `All changes saved ${savedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}`
+                  : "")}
+        </p>
       </div>
 
       {showPrintPreview && (
@@ -590,12 +811,14 @@ export const JobSheetForm = forwardRef<JobSheetFormHandle, JobSheetFormProps>(fu
         />
       )}
 
-      {showQuotePreview && (
+      {quotePreview && (
         <JobSheetDocument
           job={draftJobSheet}
           companyName={selectedCompany?.name ?? ""}
-          customerAddress={qboCustomers.find((c) => c.qboCustomerId === selectedQboCustomerId)?.billAddress}
-          onClose={() => setShowQuotePreview(false)}
+          customerAddress={selectedQboCustomer?.billAddress}
+          quoteType={quotePreview}
+          customer={selectedQboCustomer}
+          onClose={() => setQuotePreview(null)}
         />
       )}
     </div>

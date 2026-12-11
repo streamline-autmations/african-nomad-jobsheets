@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import type { ReactNode } from "react";
 
@@ -8,6 +8,8 @@ interface DocumentOverlayProps {
    * wide and needs landscape; the client-facing documents stay portrait.
    */
   orientation?: "portrait" | "landscape";
+  /** Replaces the browser's Ctrl+P / Cmd+P while open, e.g. to number a quote before it prints. */
+  onPrintShortcut?: () => void;
   children: ReactNode;
 }
 
@@ -27,7 +29,23 @@ interface DocumentOverlayProps {
  * print job, so the open document declares its own for as long as it is
  * mounted.
  */
-export function DocumentOverlay({ orientation = "portrait", children }: DocumentOverlayProps) {
+export function DocumentOverlay({ orientation = "portrait", onPrintShortcut, children }: DocumentOverlayProps) {
+  const printShortcutRef = useRef(onPrintShortcut);
+  printShortcutRef.current = onPrintShortcut;
+  const hasPrintShortcut = Boolean(onPrintShortcut);
+
+  useEffect(() => {
+    if (!hasPrintShortcut) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        printShortcutRef.current?.();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [hasPrintShortcut]);
+
   useEffect(() => {
     const style = document.createElement("style");
     style.textContent = `@page { size: A4 ${orientation}; margin: 10mm; }`;
